@@ -32,15 +32,151 @@ def get_db_connection():
     )
 
 
+def init_db():
+    """Ensure all required database tables and initial seed data exist."""
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            # 1. Admins Table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS admins (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    username VARCHAR(100) NOT NULL,
+                    email VARCHAR(150) NOT NULL UNIQUE,
+                    password VARCHAR(255) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # 2. Contact Messages Table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS contact_messages (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    name VARCHAR(150) NOT NULL,
+                    email VARCHAR(150) NOT NULL,
+                    phone VARCHAR(20),
+                    subject VARCHAR(200),
+                    message TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # 3. Courses Table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS courses (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    title VARCHAR(200) NOT NULL,
+                    description TEXT NOT NULL,
+                    category VARCHAR(100) NOT NULL,
+                    image VARCHAR(255),
+                    duration VARCHAR(100),
+                    price DECIMAL(10,2) DEFAULT 0.00,
+                    syllabus_link VARCHAR(255),
+                    demo_link VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # 4. Tutors Table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS tutors (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    name VARCHAR(150) NOT NULL,
+                    expertise VARCHAR(200) NOT NULL,
+                    bio TEXT,
+                    experience_years INT DEFAULT 0,
+                    email VARCHAR(150),
+                    photo VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # 5. Testimonials Table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS testimonials (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    student_name VARCHAR(150) NOT NULL,
+                    course_taken VARCHAR(150),
+                    message TEXT NOT NULL,
+                    rating INT DEFAULT 5,
+                    photo VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # 6. Bookings Table
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bookings (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    student_name VARCHAR(150) NOT NULL,
+                    email VARCHAR(150) NOT NULL,
+                    phone VARCHAR(20),
+                    course_id INT,
+                    preferred_date DATE,
+                    preferred_time VARCHAR(50),
+                    message TEXT,
+                    status ENUM('Pending','Confirmed','Completed','Cancelled') DEFAULT 'Pending',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE SET NULL
+                )
+            """)
+
+            # Seed sample courses if table is empty
+            cur.execute("SELECT COUNT(*) AS c FROM courses")
+            if cur.fetchone()["c"] == 0:
+                sample_courses = [
+                    ("Full-Stack Web Development", "Master modern HTML5, CSS3, JavaScript, React, Node.js, and relational databases with hands-on projects.", "Web Development", "12 Weeks", 499.00),
+                    ("Python & Data Science Bootcamp", "Learn Python fundamentals, NumPy, Pandas, visualization, and machine learning models from scratch.", "Data Science", "10 Weeks", 449.00),
+                    ("Data Structures & Algorithms", "Ace your technical coding interviews with deep dives into Big-O, Trees, Graphs, and Dynamic Programming.", "Computer Science", "8 Weeks", 399.00),
+                    ("Backend Engineering with Flask & MySQL", "Build scalable REST APIs, authentication systems, and robust database architectures in Python.", "Backend", "6 Weeks", 349.00)
+                ]
+                cur.executemany(
+                    "INSERT INTO courses (title, description, category, duration, price) VALUES (%s, %s, %s, %s, %s)",
+                    sample_courses
+                )
+
+            # Seed sample tutors if table is empty
+            cur.execute("SELECT COUNT(*) AS c FROM tutors")
+            if cur.fetchone()["c"] == 0:
+                sample_tutors = [
+                    ("Alex Chen", "Senior Full-Stack Architect", "Former tech lead with 8+ years building high-scale web applications.", 8, "alex@codecraft.academy"),
+                    ("Sarah Jenkins", "Data Scientist & ML Engineer", "Specializing in Python, machine learning, and cloud data pipelines.", 6, "sarah@codecraft.academy"),
+                    ("David Martinez", "Backend Systems Specialist", "Expert in Python, Go, and database optimization.", 5, "david@codecraft.academy")
+                ]
+                cur.executemany(
+                    "INSERT INTO tutors (name, expertise, bio, experience_years, email) VALUES (%s, %s, %s, %s, %s)",
+                    sample_tutors
+                )
+
+            # Seed sample testimonials if table is empty
+            cur.execute("SELECT COUNT(*) AS c FROM testimonials")
+            if cur.fetchone()["c"] == 0:
+                sample_testimonials = [
+                    ("Emily Watson", "Full-Stack Web Development", "The 1-on-1 mentorship was a game changer. I transitioned to my first junior developer role in 4 months!", 5),
+                    ("Marcus Rodriguez", "Data Structures & Algorithms", "The DSA course made interview prep so clear. Passed my technical screening on the first try.", 5)
+                ]
+                cur.executemany(
+                    "INSERT INTO testimonials (student_name, course_taken, message, rating) VALUES (%s, %s, %s, %s)",
+                    sample_testimonials
+                )
+
+        conn.close()
+        print("Database schema initialized successfully.")
+    except Exception as e:
+        print("Warning: could not initialize database tables ->", e)
+
+
 def ensure_default_admin():
-    """Make sure the default admin login works out of the box,
-    even though the SQL file ships with a placeholder hash."""
+    """Make sure the default admin login works out of the box."""
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute("SELECT id, password FROM admins WHERE email=%s", ("admin@gmail.com",))
             row = cur.fetchone()
-            if row and not check_password_hash(row["password"], "admin123"):
+            if not row:
+                new_hash = generate_password_hash("admin123")
+                cur.execute("INSERT INTO admins (username, email, password) VALUES (%s, %s, %s)", ("admin", "admin@gmail.com", new_hash))
+            elif not check_password_hash(row["password"], "admin123"):
                 new_hash = generate_password_hash("admin123")
                 cur.execute("UPDATE admins SET password=%s WHERE id=%s", (new_hash, row["id"]))
         conn.close()
@@ -48,7 +184,8 @@ def ensure_default_admin():
         print("Warning: could not verify default admin ->", e)
 
 
-# Ensure default admin credentials on startup / WSGI initialization
+# Initialize database tables and default admin on startup / WSGI initialization
+init_db()
 ensure_default_admin()
 
 
